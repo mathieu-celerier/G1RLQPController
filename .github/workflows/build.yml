@@ -30,11 +30,10 @@ jobs:
         brew tap mc-rtc/mc-rtc
         brew trust mc-rtc/mc-rtc
         echo "CMAKE_POLICY_VERSION_MINIMUM=3.5" >> "$GITHUB_ENV"
-        # Homebrew filters the runner environment when building this formula.
-        formula="$(brew --repository mc-rtc/mc-rtc)/Formula/eigen-quadprog.rb"
-        sed -i '' 's/-DINSTALL_DOCUMENTATION:BOOL=OFF/-DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DINSTALL_DOCUMENTATION:BOOL=OFF/' "$formula"
-        data_formula="$(brew --repository mc-rtc/mc-rtc)/Formula/mc_rtc_data.rb"
-        sed -i '' 's/\*std_cmake_args/"-DCMAKE_POLICY_VERSION_MINIMUM=3.5", *std_cmake_args/' "$data_formula"
+        # Homebrew filters the runner environment. Pass the policy to CMake
+        # inside each formula from this tap, including transitive dependencies.
+        tap="$(brew --repository mc-rtc/mc-rtc)"
+        ruby -pi -e 'gsub(/\bstd_cmake_args\b/, %q{(std_cmake_args + ["-DCMAKE_POLICY_VERSION_MINIMUM=3.5"])})' "$tap"/Formula/*.rb
         echo "HOMEBREW_NO_AUTO_UPDATE=1" >> "$GITHUB_ENV"
     - name: Check out mc-rtc ports for local Fortran builds
       if: runner.os == 'Windows'
@@ -47,6 +46,7 @@ jobs:
         sparse-checkout: |
           ports/eigen-qld
           ports/eigen-quadprog
+          ports/tvm
     - name: Use runner gfortran instead of retired MSYS2 archives
       if: runner.os == 'Windows'
       shell: bash
@@ -61,6 +61,8 @@ jobs:
           # CMake 4 requires a minimum version in the nested Fortran project.
           sed -i '/^vcpkg_add_to_path/i file(GLOB nested "${SOURCE_PATH}/src/*_fortran/CMakeLists.txt")\nfile(READ "${nested}" source)\nfile(WRITE "${nested}" "cmake_minimum_required(VERSION 3.10)\\n${source}")' "$file"
         done
+        # TVM 0.9.2 relies on a transitive assert declaration missing on MSVC.
+        sed -i '/^vcpkg_configure_cmake/i vcpkg_replace_string("${SOURCE_PATH}/include/tvm/Range.h" "#pragma once" "#pragma once\\n#include <cassert>")' _deps/registry/ports/tvm/portfile.cmake
         echo "VCPKG_OVERLAY_PORTS=$(cygpath -m "$PWD/_deps/registry/ports")" >> "$GITHUB_ENV"
     - name: Install dependencies
       uses: jrl-umi3218/github-actions/install-dependencies@master
@@ -128,7 +130,7 @@ jobs:
       uses: actions/checkout@v4
       with:
         repository: bastien-muraccioli/mc_rtc
-        ref: 6088d2b545820ec885475f188d26240bf84e1faf
+        ref: 3479069e1abae493a1981af5af1bab71642f714b
         path: _deps/mc_rtc
         submodules: recursive
         persist-credentials: false
